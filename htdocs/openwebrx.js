@@ -888,6 +888,25 @@ function on_ws_recv(evt) {
                     case "config":
                         var config = json['value'];
 
+                        // Sync RF Gain UI (plugin-injected control) on connect and profile/config updates
+                        if ('rf_gain' in config) {
+                            var gainSlider = document.getElementById('openwebrx-rf-gain-slider');
+                            var gainValue  = document.getElementById('openwebrx-rf-gain-value');
+                            if (gainSlider && gainValue) {
+                                if (config['rf_gain'] === "auto" || config['rf_gain'] === null) {
+                                    gainValue.textContent = 'AUTO';
+                                    gainSlider.disabled = true;
+                                } else {
+                                    var g = parseInt(config['rf_gain'], 10);
+                                    if (!isNaN(g)) {
+                                        gainSlider.disabled = false;
+                                        gainSlider.value = String(g);
+                                        gainValue.textContent = String(g);
+                                    }
+                                }
+                            }
+                        }
+
                         // Configure waterfall min/max levels, etc
                         Waterfall.configure(config);
 

@@ -605,6 +605,9 @@ class DspManager(SdrSourceEventClient, ClientDemodulatorSecondaryDspEventClient)
         if demod == "nfm":
             from csdr.chain.analog import NFm
             return NFm(self.props["output_rate"], AgcProfile(self.props["nfm_agc_profile"]))
+        elif demod == "udp":
+            from owrx.udp_audio import UdpNFm
+            return UdpNFm(self.props["output_rate"])
         elif demod == "wfm":
             from csdr.chain.analog import WFm
             return WFm(self.props["hd_output_rate"], self.props["wfm_deemphasis_tau"], self.props["wfm_rds_rbds"])
