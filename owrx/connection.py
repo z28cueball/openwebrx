@@ -57,10 +57,13 @@ class Client(Handler, metaclass=ABCMeta):
 
     def send(self, data):
         try:
-            self.conn.send(data)
+            if self.conn.send(data):
+                return
         except IOError:
             logger.exception("error in Client::send()")
-            self.close(error=True)
+        # either exception happened or connection closed
+        logger.warning("other side must have closed connection")
+        self.close(error=True)
 
     def close(self, error: bool = False):
         if self.multithreadingQueue is not None:
@@ -158,7 +161,7 @@ class OpenWebRxReceiverClient(OpenWebRxClient, SdrSourceEventClient):
         super().__init__(conn)
 
         self.dsp = None
-        self.dspLock = threading.Lock()
+        self.dspLock = threading.RLock()
         self.sdr = None
         self.configSubs = []
         self.bookmarkSub = None
@@ -317,6 +320,12 @@ class OpenWebRxReceiverClient(OpenWebRxClient, SdrSourceEventClient):
         profiles = [{"id": pid, "name": name} for pid, name in SdrService.getAvailableProfileNames().items()]
         self.write_profiles(profiles)
 
+    def _allowed(self, params = None):
+        # if the magic key is set in the settings, it must match received key
+        magic = self.stack["magic_key"]
+        key   = params["key"] if params and "key" in params else None
+        return magic == "" or key == magic
+
     def handleTextMessage(self, conn, message):
         try:
             message = json.loads(message)
@@ -340,8 +349,7 @@ class OpenWebRxReceiverClient(OpenWebRxClient, SdrSourceEventClient):
                     if "params" in message and "profile" in message["params"]:
                         params  = message["params"]
                         profile = params["profile"].split("|")
-                        key     = params["key"] if "key" in params else None
-                        self.setProfile(profile[0], profile[1], key)
+                        self.setProfile(profile[0], profile[1], self._allowed(params))
 
                 elif message["type"] == "setfrequency":
                     # If the magic key is set in the settings, only allow
@@ -349,11 +357,8 @@ class OpenWebRxReceiverClient(OpenWebRxClient, SdrSourceEventClient):
                     if "params" in message and "frequency" in message["params"]:
                         params = message["params"]
                         freq   = params["frequency"]
-                        if freq >= 0 and self.stack["allow_center_freq_changes"]:
-                            magic = self.stack["magic_key"]
-                            key   = params["key"] if "key" in params else None
-                            if magic == "" or key == magic:
-                                self.sdr.setCenterFreq(freq)
+                        if self.stack["allow_center_freq_changes"] and self._allowed(params) and freq >= 0:
+                            self.sdr.setCenterFreq(freq)
 
                 elif message["type"] == "connectionproperties":
                     if "params" in message:
@@ -370,13 +375,10 @@ class OpenWebRxReceiverClient(OpenWebRxClient, SdrSourceEventClient):
                         )
 
                 elif message["type"] == "txcontrol":
-                    dsp = self.getDsp()
-                    if dsp is None:
-                        logger.warning("DSP not available; discarding client txcontrol message")
-                    else:
-                        dsp.setProperty("rig_transmit",
-                            "action" in message and message["action"] == "start"
-                        )
+                    if "action" in message and "params" in message:
+                        dsp = self.getDsp()
+                        if dsp is not None and self._allowed(message["params"]):
+                            dsp.setProperty("rig_transmit", message["action"] == "start")
 
                 elif message["type"] == "setgain":
                     # Gate gain changes the same way as frequency changes:
@@ -398,13 +400,12 @@ class OpenWebRxReceiverClient(OpenWebRxClient, SdrSourceEventClient):
         except json.JSONDecodeError:
             logger.warning("message is not json: {0}".format(message))
 
-    def setProfile(self, sdr: str, profile: str, key: str = None):
+    def setProfile(self, sdr: str, profile: str, allowed: bool = False):
         # Set new SDR source
         self.setSdr(sdr)
 
         # Locked source's profile can only be changed with a key
-        magic = self.stack["magic_key"]
-        if self.sdr.isLocked(profile) and magic != "" and key != magic:
+        if self.sdr.isLocked(profile) and not allowed:
             # Tell client of locked profile
             self.write_log_message("This profile is locked, keeping current profile.")
             # Force update back to the current profile
@@ -466,7 +467,10 @@ class OpenWebRxReceiverClient(OpenWebRxClient, SdrSourceEventClient):
             self.sdr.addClient(self)
 
     def handleSdrAvailable(self):
-        self.getDsp().setProperties(self.connectionProperties)
+        dsp = self.getDsp()
+        if dsp is None:
+            return
+        dsp.setProperties(self.connectionProperties)
         self.stack.replaceLayer(0, self.sdr.getProps())
         self.sdr.addSpectrumClient(self)
 
@@ -474,9 +478,11 @@ class OpenWebRxReceiverClient(OpenWebRxClient, SdrSourceEventClient):
         self.write_sdr_error("No SDR Devices available")
 
     def close(self, error: bool = False):
-        if self.sdr is not None:
-            self.sdr.removeClient(self)
-        self.stopDsp()
+        with self.dspLock:
+            self.stopDsp()
+            if self.sdr is not None:
+                self.sdr.removeClient(self)
+                self.sdr = None
         CpuUsageThread.getSharedInstance().remove_client(self)
         ClientRegistry.getSharedInstance().removeClient(self)
         while self.configSubs:
@@ -491,15 +497,15 @@ class OpenWebRxReceiverClient(OpenWebRxClient, SdrSourceEventClient):
             if self.dsp is not None:
                 self.dsp.stop()
                 self.dsp = None
-        if self.sdr is not None:
-            self.sdr.removeSpectrumClient(self)
+            if self.sdr is not None:
+                self.sdr.removeSpectrumClient(self)
 
     def getDsp(self):
         with self.dspLock:
             if self.dsp is None and self.sdr is not None:
                 self.dsp = DspManager(self, self.sdr)
                 self.dsp.setProperties(self.connectionProperties)
-        return self.dsp
+            return self.dsp
 
     def write_spectrum_data(self, data):
         self.mp_send(bytes([0x01]) + data)
@@ -509,6 +515,9 @@ class OpenWebRxReceiverClient(OpenWebRxClient, SdrSourceEventClient):
 
     def write_hd_audio(self, data):
         self.send(bytes([0x04]) + data)
+
+    def write_hd_stereo(self, data):
+        self.send(bytes([0x06]) + data)
 
     def write_s_meter_level(self, level):
         # may contain more than one sample, so only take the last 4 bytes = 1 float

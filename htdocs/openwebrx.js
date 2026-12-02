@@ -1085,6 +1085,9 @@ function on_ws_recv(evt) {
                         $('#openwebrx-panel-metadata-wfm').metaPanel().each(function() {
                             this.setEnabled(!!json.value.rds);
                         });
+                        $('#openwebrx-panel-metadata-bcfm').metaPanel().each(function() {
+                            this.setEnabled(!!json.value.rds);
+                        });
                         break;
                     case "metadata":
                         $('.openwebrx-meta-panel').metaPanel().each(function(){
@@ -1206,6 +1209,10 @@ function on_ws_recv(evt) {
             case 4:
                 // hd audio data
                 audioEngine.pushHdAudio(data);
+                break;
+            case 6:
+                // hd stereo data
+                audioEngine.pushHdStereo(data);
                 break;
             default:
                 console.warn('unknown type of binary message: ' + type)
@@ -1484,6 +1491,9 @@ function openwebrx_init() {
 
     // Create and run clock
     clock = new Clock($('#openwebrx-clock-utc'));
+
+    // Request screen wake lock
+    WakeLock.enable();
 }
 
 function initSliders() {
