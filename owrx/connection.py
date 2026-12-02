@@ -354,20 +354,6 @@ class OpenWebRxReceiverClient(OpenWebRxClient, SdrSourceEventClient):
                             key   = params["key"] if "key" in params else None
                             if magic == "" or key == magic:
                                 self.sdr.setCenterFreq(freq)
-                elif message["type"] == "setgain":
-                    # Gate gain changes the same way as frequency changes:
-                    # require allow_center_freq_changes AND (if set) matching magic_key.
-                    if "params" in message and "rf_gain" in message["params"]:
-                        if self.stack["allow_center_freq_changes"]:
-                            params = message["params"]
-                            magic  = self.stack["magic_key"]
-                            key    = params["key"] if "key" in params else None
-                            if magic == "" or key == magic:
-                                gain = params["rf_gain"]
-                                # Allow "auto" (string) or numeric gain.
-                                if isinstance(gain, (int, float)) or gain == "auto":
-                                    self.sdr.getProps()["rf_gain"] = gain
-
 
                 elif message["type"] == "connectionproperties":
                     if "params" in message:
@@ -391,6 +377,20 @@ class OpenWebRxReceiverClient(OpenWebRxClient, SdrSourceEventClient):
                         dsp.setProperty("rig_transmit",
                             "action" in message and message["action"] == "start"
                         )
+
+                elif message["type"] == "setgain":
+                    # Gate gain changes the same way as frequency changes:
+                    # require allow_center_freq_changes AND (if set) matching magic_key.
+                    if "params" in message and "rf_gain" in message["params"]:
+                        if self.stack["allow_center_freq_changes"]:
+                            params = message["params"]
+                            magic  = self.stack["magic_key"]
+                            key    = params["key"] if "key" in params else None
+                            if magic == "" or key == magic:
+                                gain = params["rf_gain"]
+                                # Allow "auto" (string) or numeric gain.
+                                if isinstance(gain, (int, float)) or gain == "auto":
+                                    self.sdr.getProps()["rf_gain"] = gain
 
             else:
                 logger.warning("received message without type: {0}".format(message))
