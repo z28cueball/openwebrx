@@ -18,6 +18,9 @@ VERSION=$(dpkg-parsechangelog -S Version)
 DEB="openwebrx_${VERSION}_all.deb"
 echo "building $DEB"
 
+# Skip the package's unit tests during the build; they need python3-csdr, which the build machine may not have (export DEB_BUILD_OPTIONS=nocheck)
+export DEB_BUILD_OPTIONS=nocheck
+
 # Build the deb; skips signing and the build-dependency check, writes the deb one folder up (dpkg-buildpackage -us -uc -b -d)
 dpkg-buildpackage -us -uc -b -d
 
